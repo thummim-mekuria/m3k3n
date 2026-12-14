@@ -1,0 +1,7 @@
+numpy
+astropy
+pandas
+pyvista
+pyvistaqt
+PySide6
+matplotlib
