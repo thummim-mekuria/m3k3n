@@ -4,9 +4,9 @@ Loads **NumPy** (`.npy` / `.npz`) and **FITS** (`.fits` / `.fit` / `.fts`)
 files and displays the data as an interactive 3D scatter plot.
 
 Rendering is **PyVista** (VTK), GPU-accelerated via OpenGL, embedded in a
-**Qt** (PySide6) window — not matplotlib's software rasterizer: redraws on a
+**Qt** (PySide6) window: redraws on a
 50k-point cloud benchmarked ~350x faster under PyVista than under matplotlib
-on this machine.
+on this machine (Mac M2).
 
 ## How it works
 
