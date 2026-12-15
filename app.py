@@ -75,6 +75,7 @@ class ScatterViewerApp(QtWidgets.QMainWindow):
         self._suspend_redraw = False
         self._last_cyl_meshes = None
         self._moment_dialog = None
+        self._rotate_dial_last = 0  # last QDial value seen, to turn its ticks into a delta angle
         self._cylinder_frame_cache = None  # (origin, basis) set by on_cylinder_coords_toggle
 
         # The cylinder-overlay surface/spine actors are expensive to (re)compute
@@ -203,16 +204,18 @@ class ScatterViewerApp(QtWidgets.QMainWindow):
         self._add_view_slider(side_layout, "roll", "Roll", -180, 180, DEFAULT_VIEW["roll"])
 
         side_layout.addWidget(QtWidgets.QLabel("Rotate (dial)"))
-        # A circular knob for the same azimuth angle as the slider above --
-        # turning it by some angle rotates the camera by that angle, kept in
-        # sync with the slider in both directions (see _on_view_change).
-        self.azim_dial = QtWidgets.QDial()
-        self.azim_dial.setRange(-180, 180)
-        self.azim_dial.setWrapping(True)
-        self.azim_dial.setNotchesVisible(True)
-        self.azim_dial.setValue(int(DEFAULT_VIEW["azim"]))
-        self.azim_dial.valueChanged.connect(self._on_azim_dial_change)
-        side_layout.addWidget(self.azim_dial)
+        # A circular knob that rolls the view in the screen plane -- around
+        # whatever direction the camera currently faces, not the world
+        # z-axis the azimuth slider turns around -- so it works the same way
+        # regardless of how the view got there, including a mouse-drag that
+        # never touched the sliders (see _on_rotate_dial_change).
+        self.rotate_dial = QtWidgets.QDial()
+        self.rotate_dial.setRange(-180, 180)
+        self.rotate_dial.setWrapping(True)
+        self.rotate_dial.setNotchesVisible(True)
+        self.rotate_dial.setValue(0)
+        self.rotate_dial.valueChanged.connect(self._on_rotate_dial_change)
+        side_layout.addWidget(self.rotate_dial)
 
         side_layout.addWidget(QtWidgets.QLabel("Zoom"))
         row = QtWidgets.QHBoxLayout()
@@ -662,19 +665,33 @@ class ScatterViewerApp(QtWidgets.QMainWindow):
 
     def _on_view_change(self, key, value, label):
         label.setText(f"{value:.0f}")
-        if key == "azim" and self.azim_dial.value() != value:
-            self.azim_dial.blockSignals(True)
-            self.azim_dial.setValue(int(value))
-            self.azim_dial.blockSignals(False)
         if self._suspend_redraw:
             return
         self._apply_camera(reorient=True)
 
-    def _on_azim_dial_change(self, value):
-        """Forward the dial's own angle to the azimuth slider, which applies
-        it to the camera and syncs the dial back (see _on_view_change) --
-        so turning the dial by some angle rotates the camera by that angle."""
-        self.view_sliders["azim"].setValue(value)
+    def _on_rotate_dial_change(self, value):
+        """Roll the live camera, in screen space, by however far the dial has
+        turned since last time -- not through the azim/elev/roll sliders, so
+        it rotates around whatever axis the view currently faces (including
+        one reached by mouse-drag, which never touches those sliders -- see
+        _apply_camera's `reorient` docstring), rather than around the world
+        z-axis the azimuth slider uses."""
+        delta = value - self._rotate_dial_last
+        # The dial wraps at +-180, so a jump bigger than that is the wrap
+        # itself (e.g. 179 -> -179), not the knob actually spinning ~360 deg.
+        if delta > 180:
+            delta -= 360
+        elif delta < -180:
+            delta += 360
+        self._rotate_dial_last = value
+        if delta == 0 or self._suspend_redraw or self.points is None:
+            return
+        cam = self.plotter.camera
+        right, up = self._camera_right_up()
+        r = np.radians(delta)
+        new_up = up * np.cos(r) + right * np.sin(r)
+        cam.up = tuple(new_up / np.linalg.norm(new_up))
+        self.plotter.render()
 
     def _on_zoom_change(self, value):
         if self._suspend_redraw or self.points is None:
@@ -727,6 +744,8 @@ class ScatterViewerApp(QtWidgets.QMainWindow):
             self.view_sliders[key].setValue(int(val))
             self.view_labels[key].setText(f"{val:.0f}")
         self.zoom_spin.setValue(1.0)
+        self.rotate_dial.setValue(0)
+        self._rotate_dial_last = 0
         self._suspend_redraw = False
         self.redraw()
         self._apply_camera(center=self._bbox_center(), distance=self._default_distance(), reorient=True)
