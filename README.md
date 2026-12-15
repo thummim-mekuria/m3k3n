@@ -1,19 +1,58 @@
 # 3D Scatter Viewer (Qt + PyVista)
 
-A pure-Python rewrite of the Xojo "3D Scatter Viewer" template (originally in
-`~/Downloads/files/`) — no Xojo IDE, no Python-via-Shell subprocess hop.
-
-Rendering is **PyVista** (VTK), GPU-accelerated via OpenGL, embedded in a
-**Qt** (PySide6) window — not matplotlib's software rasterizer, which was the
-original rewrite's bottleneck: redraws on a 50k-point cloud benchmarked
-~350x faster under PyVista than under matplotlib on this machine.
-
 Loads **NumPy** (`.npy` / `.npz`) and **FITS** (`.fits` / `.fit` / `.fts`)
 files and displays the data as an interactive 3D scatter plot.
 
+Rendering is **PyVista** (VTK), GPU-accelerated via OpenGL, embedded in a
+**Qt** (PySide6) window — not matplotlib's software rasterizer: redraws on a
+50k-point cloud benchmarked ~350x faster under PyVista than under matplotlib
+on this machine.
+
+## How it works
+
+`data_io.py` is the only part that knows about file formats. `load_file`
+looks at the array/table it gets back from NumPy or astropy and normalizes
+it to plain `x`, `y`, `z` arrays plus a `DataStats` summary (ranges, a
+default color value per point):
+
+- A point list (`(N, 3)`/`(3, N)` array, or `x`/`y`/`z` in an `.npz`) is used
+  as-is.
+- A volumetric cube is turned into points by keeping only the voxels above
+  the cube's own mean value, so a density cube shows its bright structure
+  instead of every empty voxel.
+- A FITS binary table has its `x/y/z`, `ra/dec/dist`, or `l/b/d` columns
+  picked out automatically.
+
+Anything over `MAX_POINTS` is randomly (but seeded) downsampled before it
+ever reaches the renderer.
+
+`app.py` owns the UI and the render loop. `ScatterViewerApp`
+(`QMainWindow`) embeds a PyVista `QtInteractor` as its central widget — that
+one `self.plotter` is the live VTK scene. Opening a file calls into
+`data_io`, then hands the resulting points to `self.plotter.add_mesh(...)`
+as a single point cloud, colored by the chosen scalar and colormap. The
+toolbar's sliders and dropdowns (elevation/azimuth/roll, colormap, point
+size) don't reload or rebuild that mesh — they just mutate the existing
+VTK camera/actors and call `self.plotter.render()`, which is what keeps
+interaction fast even on dense clouds. "Export PNG…" and "Zeroth Moment
+Map…" both read back from the same `self.plotter.camera`: the moment map
+projects every point onto the plane perpendicular to the current line of
+sight and bins them into a 2D image, so it's always an integrated view
+along whatever direction you're currently looking from.
+
+`dust3d_overlay.py` is a separate, optional layer: if a local `dust_3d`
+checkout with cached spine fits is available, it draws an extra
+cylinder/spine mesh into the same plotter. Without one, the two toolbar
+checkboxes that trigger it just report that they can't find a fit — nothing
+else in the app depends on it.
+
 ## Setup
 
+Requires Python 3.11+.
+
 ```
+git clone https://github.com/thummim-mekuria/m3k3n.git
+cd m3k3n
 pip install -r requirements.txt
 ```
 
@@ -23,27 +62,6 @@ pip install -r requirements.txt
 python3 app.py                      # then use Open File…
 python3 app.py path/to/data.fits     # or pass a file directly
 ```
-
-## Bundled data (if present, under `data/`)
-
-Two dust_3d cloud-cube archives, each a multi-cube `.npz` with one named
-cube per cloud (`Open File…` will prompt you to pick a cloud):
-
-- **`healpix_dustcubes.npz`** — dust_3d's own angular+distance (l, b,
-  distance-bin) resampling of the Edenhofer+2023 dust map, one box per
-  cloud. This is the one the "Draw cylinder surface" / "Cylinder
-  coordinates (dust_3d)" toolbar checkboxes expect; they also need a local
-  `dust_3d` checkout with cached spine fits to do anything (see
-  `dust3d_overlay.py`'s docstring) -- without one, those two checkboxes
-  just report that they can't find a fit, nothing else breaks.
-- **`healpix_dustcubes_xyz.npz`** — the same clouds, instead cropped
-  directly out of the Edenhofer+2023 release's own Cartesian ("XYZ") cube
-  (true, isotropic 2 pc voxels in every direction -- see
-  `extract_edenhofer_xyz_cubes.py` in the dust_3d repo). Values are the
-  release's native "E" (differential-extinction) units, not converted to
-  n_H[cm^-3]. No cylinder fit is associated with this one.
-
-Either opens and displays fine on its own with no extra setup.
 
 ## Supported data shapes
 
@@ -91,3 +109,9 @@ adjust.
 - **Larger datasets**: raise `MAX_POINTS` in `data_io.py`. PyVista's point
   rendering is GPU-backed, so point count matters far less than it did under
   matplotlib — there's no more binned-rendering fallback to worry about.
+
+## History
+
+This app was originally prototyped as a "3D Scatter Viewer" template in
+Xojo, then rewritten here as pure Python (Qt + PyVista) for GPU-accelerated
+rendering and no dependency on the Xojo IDE.
